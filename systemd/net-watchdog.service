@@ -1,0 +1,18 @@
+[Unit]
+Description=net-watchdog — surveille la qualité de la connexion réseau
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Required: set TS_PEER (Tailscale peer IP) via `systemctl --user edit net-watchdog`
+# or via EnvironmentFile. See README.
+ExecStart=%h/net-watchdog/net-watchdog.sh
+Restart=on-failure
+RestartSec=10s
+# Logs vers stdout/stderr capturés par journald (en plus du fichier log)
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
