@@ -165,5 +165,93 @@ class TestNum(unittest.TestCase):
         self.assertIsNone(num(''))
 
 
+class TestBucketize(unittest.TestCase):
+    def _samples_at(self, now, n, interval_s=60, field='gw_ms', value='5.0'):
+        """Build n samples ending at `now`, spaced `interval_s` apart."""
+        samples = []
+        t = now - timedelta(seconds=interval_s * (n - 1))
+        for i in range(n):
+            samples.append({'time': t + timedelta(seconds=interval_s * i),
+                            field: value})
+        return samples
+
+    def test_empty_samples_produces_empty_buckets(self):
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        result = bucketize([], 'gw_ms', n_buckets=10,
+                           now=now, window=timedelta(hours=1))
+        self.assertEqual(len(result), 10)
+        for avg, fail_ratio, count in result:
+            self.assertIsNone(avg)
+            self.assertEqual(fail_ratio, 0.0)
+            self.assertEqual(count, 0)
+
+    def test_uniform_samples_produce_uniform_buckets(self):
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        samples = self._samples_at(now, 60, interval_s=60, value='10.0')
+        result = bucketize(samples, 'gw_ms', n_buckets=6,
+                           now=now, window=timedelta(hours=1))
+        self.assertEqual(len(result), 6)
+        for avg, fail_ratio, count in result:
+            self.assertEqual(avg, 10.0)
+            self.assertEqual(fail_ratio, 0.0)
+
+    def test_failures_counted_in_fail_ratio(self):
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        samples = [
+            {'time': now - timedelta(seconds=60), 'gw_ms': '10.0'},
+            {'time': now - timedelta(seconds=30), 'gw_ms': 'TIMEOUT'},
+        ]
+        result = bucketize(samples, 'gw_ms', n_buckets=1,
+                           now=now, window=timedelta(minutes=2))
+        avg, fail_ratio, count = result[0]
+        self.assertEqual(count, 2)
+        self.assertEqual(fail_ratio, 0.5)
+        self.assertEqual(avg, 10.0)  # avg over successes only
+
+    def test_samples_outside_window_ignored(self):
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        samples = [
+            {'time': now - timedelta(hours=2), 'gw_ms': '999'},  # outside 1h window
+            {'time': now - timedelta(minutes=30), 'gw_ms': '5.0'},
+        ]
+        result = bucketize(samples, 'gw_ms', n_buckets=4,
+                           now=now, window=timedelta(hours=1))
+        all_count = sum(c for _, _, c in result)
+        self.assertEqual(all_count, 1)
+
+
+class TestLevelFor(unittest.TestCase):
+    def test_zero_fails_below_warn_is_ok(self):
+        self.assertEqual(level_for(5.0, 0.0, warn=10, bad=50), 0)
+
+    def test_at_warn_threshold_is_warn(self):
+        self.assertEqual(level_for(10.0, 0.0, warn=10, bad=50), 1)
+
+    def test_at_bad_threshold_is_bad(self):
+        self.assertEqual(level_for(50.0, 0.0, warn=10, bad=50), 2)
+
+    def test_any_fail_bumps_to_warn(self):
+        self.assertEqual(level_for(1.0, 0.01, warn=10, bad=50), 1)
+
+    def test_half_fails_bumps_to_bad(self):
+        self.assertEqual(level_for(1.0, 0.5, warn=10, bad=50), 2)
+
+    def test_higher_is_better_inverts(self):
+        # wifi signal: -36 dBm is GOOD, -75 is BAD
+        self.assertEqual(level_for(-36, 0.0, warn=-65, bad=-75,
+                                   higher_is_worse=False), 0)
+        self.assertEqual(level_for(-65, 0.0, warn=-65, bad=-75,
+                                   higher_is_worse=False), 1)
+        self.assertEqual(level_for(-75, 0.0, warn=-65, bad=-75,
+                                   higher_is_worse=False), 2)
+
+    def test_no_value_with_no_fails_is_bad(self):
+        self.assertEqual(level_for(None, 0.0, warn=10, bad=50), 2)
+
+
 if __name__ == '__main__':
     unittest.main()
