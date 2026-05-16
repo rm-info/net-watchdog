@@ -4,7 +4,6 @@ Run from ~/net-watchdog/:
     python3 -m unittest web.test_build -v
 """
 import gzip
-import importlib.util
 import json
 import re
 import sys
@@ -13,17 +12,12 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# Load helpers from net-watchdog-dash.py (file has a hyphen, can't `import` directly)
-_DASH_PATH = Path(__file__).parent.parent / 'net-watchdog-dash.py'
-spec = importlib.util.spec_from_file_location('_dash', _DASH_PATH)
-_dash = importlib.util.module_from_spec(spec)
-sys.modules['_dash'] = _dash
-spec.loader.exec_module(_dash)
-parse_line = _dash.parse_line
-num = _dash.num
-bucketize = _dash.bucketize
-level_for = _dash.level_for
-bootstrap_from_rotated = _dash.bootstrap_from_rotated
+# Make the repo root (one level up from web/) importable
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from net_watchdog_lib import (
+    parse_line, num, bucketize, level_for, bootstrap_from_rotated,
+)
 
 
 def make_log(now=None, hours=1, link_type='wifi', interval_s=5,
