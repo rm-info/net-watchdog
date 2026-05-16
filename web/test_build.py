@@ -305,5 +305,45 @@ class TestBootstrapFromRotated(unittest.TestCase):
             self.assertEqual(len(samples), 0)
 
 
+class TestComputeStatus(unittest.TestCase):
+    """End-to-end test of compute_status() against a snapshot file."""
+
+    def test_24h_wifi_log_matches_snapshot(self):
+        from web.build import compute_status, collect_samples
+
+        # Fixed "now" for determinism
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+
+        # 24h of wifi samples, one TIMEOUT cluster, one roam mid-window
+        samples_str = make_log(
+            now=now,
+            hours=24,
+            link_type='wifi',
+            fails=[(now - timedelta(hours=2),
+                    now - timedelta(hours=2, minutes=-1),
+                    'inet_ms')],
+            roams=[(now - timedelta(hours=10),
+                    '02:00:00:11:22:33')],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / 'watchdog.log'
+            log_path.write_text(samples_str)
+            samples = collect_samples(log_path, window=timedelta(days=7), now=now)
+            status = compute_status(samples, link_type='wifi', now=now)
+
+        snapshot_path = (Path(__file__).parent / 'tests'
+                         / 'status_24h_wifi.expected.json')
+        if not snapshot_path.exists():
+            self.skipTest("Snapshot missing, generate via Step 3 of Task 8")
+        expected = json.loads(snapshot_path.read_text())
+        # Compare ignoring `generated_at` (changes per run)
+        actual = dict(status)
+        actual.pop('generated_at', None)
+        expected.pop('generated_at', None)
+        self.assertEqual(actual, expected)
+
+
 if __name__ == '__main__':
     unittest.main()
