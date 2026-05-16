@@ -1,0 +1,10 @@
+# Python bytecode caches
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Logs directory (runtime, created by the watcher)
+logs/
+
+# Local dev outputs (e.g. NETWATCH_OUTPUT_DIR=./out from quick-start in web/README.md)
+out/
