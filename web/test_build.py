@@ -3,6 +3,7 @@
 Run from ~/net-watchdog/:
     python3 -m unittest web.test_build -v
 """
+import gzip
 import importlib.util
 import json
 import re
@@ -251,6 +252,63 @@ class TestLevelFor(unittest.TestCase):
 
     def test_no_value_with_no_fails_is_bad(self):
         self.assertEqual(level_for(None, 0.0, warn=10, bad=50), 2)
+
+
+class TestBootstrapFromRotated(unittest.TestCase):
+    def test_no_logdir_returns_empty(self):
+        from collections import deque
+        samples = deque()
+        # nonexistent path
+        bootstrap_from_rotated(Path('/nonexistent/path/watchdog.log'),
+                                window=timedelta(hours=24),
+                                samples=samples)
+        self.assertEqual(len(samples), 0)
+
+    def test_empty_logdir_returns_empty(self):
+        from collections import deque
+        with tempfile.TemporaryDirectory() as tmp:
+            samples = deque()
+            bootstrap_from_rotated(Path(tmp) / 'watchdog.log',
+                                    window=timedelta(hours=24),
+                                    samples=samples)
+            self.assertEqual(len(samples), 0)
+
+    def test_reads_rotated_gz_within_window(self):
+        from collections import deque
+        now = datetime.now().astimezone()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Yesterday's rotation: still inside 24h+ window
+            yesterday = (now - timedelta(days=1)).date()
+            log_content = make_log(now=now - timedelta(hours=12), hours=1)
+            gz_path = tmp_path / f'watchdog.log.{yesterday.isoformat()}.gz'
+            with gzip.open(gz_path, 'wt', encoding='utf-8') as f:
+                f.write(log_content)
+            samples = deque()
+            bootstrap_from_rotated(tmp_path / 'watchdog.log',
+                                    window=timedelta(hours=48),
+                                    samples=samples)
+            # 1 hour of samples at 5s intervals = 720; tolerate boundary +/-1
+            self.assertGreater(len(samples), 700)
+
+    def test_skips_gz_older_than_window(self):
+        from collections import deque
+        now = datetime.now().astimezone()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # 10 days ago: outside any reasonable retention window
+            ancient = (now - timedelta(days=10)).date()
+            log_content = make_log(
+                now=now - timedelta(days=10, hours=12), hours=1
+            )
+            gz_path = tmp_path / f'watchdog.log.{ancient.isoformat()}.gz'
+            with gzip.open(gz_path, 'wt', encoding='utf-8') as f:
+                f.write(log_content)
+            samples = deque()
+            bootstrap_from_rotated(tmp_path / 'watchdog.log',
+                                    window=timedelta(hours=24),
+                                    samples=samples)
+            self.assertEqual(len(samples), 0)
 
 
 if __name__ == '__main__':
