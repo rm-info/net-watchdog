@@ -345,5 +345,52 @@ class TestComputeStatus(unittest.TestCase):
         self.assertEqual(actual, expected)
 
 
+class TestMasking(unittest.TestCase):
+    def _build_status(self, reveal=False):
+        from web.build import compute_status, collect_samples
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        log = make_log(now=now, hours=1, link_type='wifi', ssid='SecretWifi')
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'watchdog.log'
+            p.write_text(log)
+            samples = collect_samples(p, window=timedelta(days=7), now=now)
+            return compute_status(samples, link_type='wifi', now=now,
+                                  reveal_ssid=reveal)
+
+    def test_ssid_masked_by_default(self):
+        status = self._build_status(reveal=False)
+        self.assertEqual(status['current']['ssid'], '<masked>')
+
+    def test_ssid_revealed_when_explicitly_asked(self):
+        status = self._build_status(reveal=True)
+        self.assertEqual(status['current']['ssid'], 'SecretWifi')
+
+    def test_bssid_truncated_to_last9(self):
+        status = self._build_status(reveal=False)
+        # bssid was '02:00:00:00:00:00' → last 9 chars = ':00:00:00'
+        self.assertEqual(status['current']['bssid_last4'], ':00:00:00')
+
+    def test_roams_have_truncated_bssids(self):
+        from web.build import compute_status, collect_samples
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        log = make_log(
+            now=now, hours=1, link_type='wifi',
+            roams=[(now - timedelta(minutes=30), '02:AA:BB:CC:DD:EE')],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'watchdog.log'
+            p.write_text(log)
+            samples = collect_samples(p, window=timedelta(days=7), now=now)
+            status = compute_status(samples, link_type='wifi', now=now)
+        roams = status['windows']['1h']['roams']
+        self.assertEqual(len(roams), 1)
+        # Each roam = [iso_time, prev_short, new_short]
+        for entry in roams:
+            self.assertLessEqual(len(entry[1]), 9)
+            self.assertLessEqual(len(entry[2]), 9)
+
+
 if __name__ == '__main__':
     unittest.main()
