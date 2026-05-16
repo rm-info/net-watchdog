@@ -392,5 +392,34 @@ class TestMasking(unittest.TestCase):
             self.assertLessEqual(len(entry[2]), 9)
 
 
+class TestNoData(unittest.TestCase):
+    def test_empty_log_produces_zero_samples(self):
+        from web.build import compute_status, collect_samples
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'watchdog.log'
+            p.write_text('')
+            samples = collect_samples(p, window=timedelta(days=7), now=now)
+            status = compute_status(samples, link_type='unknown', now=now)
+        self.assertEqual(status['samples_seen'], 0)
+        self.assertIsNone(status['current'])
+        # All windows present but empty
+        for label in ('1h', '6h', '24h', '7d'):
+            self.assertEqual(status['windows'][label]['samples_count'], 0)
+            # all bucket values None
+            for m in status['windows'][label]['metrics'].values():
+                self.assertTrue(all(v is None for v in m['values']))
+
+    def test_missing_log_file_produces_zero_samples(self):
+        from web.build import collect_samples, compute_status
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        samples = collect_samples(Path('/nonexistent/dir/watchdog.log'),
+                                   window=timedelta(days=7), now=now)
+        status = compute_status(samples, link_type='unknown', now=now)
+        self.assertEqual(status['samples_seen'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()
