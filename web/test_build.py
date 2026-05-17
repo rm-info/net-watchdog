@@ -537,5 +537,70 @@ class TestRenderIndex(unittest.TestCase):
         self.assertIn('&lt;script&gt;', html)
 
 
+class TestMain(unittest.TestCase):
+    def test_main_dry_run_writes_nothing(self):
+        from web.build import main
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / 'watchdog.log').write_text('')
+            (tmp_path / 'output').mkdir()
+            rc = main([
+                '--dry-run',
+                '--log', str(tmp_path / 'watchdog.log'),
+                '--output-dir', str(tmp_path / 'output'),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(list((tmp_path / 'output').iterdir()), [])
+
+    def test_main_default_writes_three_files(self):
+        from web.build import main
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            now = datetime(2026, 5, 16, 14, 0, 0,
+                           tzinfo=timezone(timedelta(hours=2)))
+            (tmp_path / 'watchdog.log').write_text(
+                make_log(now=now, hours=1, link_type='wifi'))
+            (tmp_path / 'output').mkdir()
+            rc = main([
+                '--log', str(tmp_path / 'watchdog.log'),
+                '--output-dir', str(tmp_path / 'output'),
+            ])
+            self.assertEqual(rc, 0)
+            files = sorted(p.name for p in (tmp_path / 'output').iterdir())
+            self.assertEqual(files, ['index.html', 'status.json', 'widget.html'])
+
+    def test_main_check_succeeds_when_writable(self):
+        from web.build import main
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / 'watchdog.log').write_text('')
+            (tmp_path / 'output').mkdir()
+            rc = main([
+                '--check',
+                '--log', str(tmp_path / 'watchdog.log'),
+                '--output-dir', str(tmp_path / 'output'),
+            ])
+            self.assertEqual(rc, 0)
+
+    def test_main_check_fails_when_output_not_writable(self):
+        from web.build import main
+        rc = main([
+            '--check',
+            '--log', '/tmp/nonexistent.log',
+            '--output-dir', '/nonexistent-readonly-dir/foo',
+        ])
+        self.assertEqual(rc, 1)
+
+    def test_atomic_write_creates_no_tmp_residue(self):
+        from web.build import write_atomic
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'out.json'
+            write_atomic(target, '{"hello": "world"}')
+            self.assertTrue(target.exists())
+            self.assertEqual(target.read_text(), '{"hello": "world"}')
+            tmps = list(Path(tmp).glob('*.tmp'))
+            self.assertEqual(tmps, [])
+
+
 if __name__ == '__main__':
     unittest.main()

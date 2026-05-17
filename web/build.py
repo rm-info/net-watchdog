@@ -627,3 +627,82 @@ def compute_status(samples, link_type, now=None, reveal_ssid=False):
         'current': _current(samples, link_type, reveal_ssid=reveal_ssid, now=now),
         'windows': windows_out,
     }
+
+
+def write_atomic(path, content):
+    """Write content to path atomically: write to .tmp then os.replace."""
+    path = Path(path)
+    tmp = path.with_suffix(path.suffix + '.tmp')
+    tmp.write_text(content)
+    os.replace(tmp, path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dry-run', action='store_true',
+                        help='render to stdout, do not write files')
+    parser.add_argument('--check', action='store_true',
+                        help='verify log readable + output writable, exit 0/1')
+    parser.add_argument('--log', type=Path, default=None,
+                        help='override NETWATCH_LOGDIR/watchdog.log')
+    parser.add_argument('--output-dir', type=Path, default=None,
+                        help='override NETWATCH_OUTPUT_DIR')
+    parser.add_argument('--reveal-ssid', action='store_true',
+                        help='do not mask SSID in status.json')
+    args = parser.parse_args(argv)
+
+    log_path = args.log or (
+        Path(os.environ.get('NETWATCH_LOGDIR',
+                            Path.home() / '.local/share/net-watchdog/logs'))
+        / 'watchdog.log'
+    )
+    output_dir = args.output_dir or Path(
+        os.environ.get('NETWATCH_OUTPUT_DIR', '/srv/static-apps/_netwatch')
+    )
+    reveal = args.reveal_ssid or os.environ.get('NETWATCH_REVEAL_SSID') == '1'
+
+    if args.check:
+        problems = []
+        if not log_path.exists() and log_path.parent.exists():
+            problems.append(f'log file missing: {log_path} (parent OK)')
+        elif not log_path.parent.exists():
+            problems.append(f'logdir missing: {log_path.parent}')
+        try:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            test = output_dir / '.netwatch-check-tmp'
+            test.write_text('check')
+            test.unlink()
+        except OSError as e:
+            problems.append(f'output dir not writable: {output_dir} ({e})')
+        if problems:
+            for p in problems:
+                print(f'CHECK FAIL: {p}', file=sys.stderr)
+            return 1
+        print(f'CHECK OK: log={log_path} output={output_dir}', file=sys.stderr)
+        return 0
+
+    samples = collect_samples(log_path, window=timedelta(days=7))
+    link_type = detect_link_type(samples)
+    status = compute_status(samples, link_type=link_type, reveal_ssid=reveal)
+
+    if args.dry_run:
+        print(json.dumps(status, indent=2, default=str))
+        print('---')
+        print(render_widget(status))
+        print('---')
+        print(render_index(status))
+        return 0
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    write_atomic(output_dir / 'status.json',
+                 json.dumps(status, default=str))
+    write_atomic(output_dir / 'widget.html', render_widget(status))
+    write_atomic(output_dir / 'index.html', render_index(status))
+
+    print(f'netwatch build OK · samples={status["samples_seen"]} · '
+          f'link={status["link_type"]} · output={output_dir}', file=sys.stderr)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
