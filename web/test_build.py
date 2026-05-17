@@ -467,5 +467,75 @@ class TestRenderWidget(unittest.TestCase):
         self.assertIn('no data', html.lower())
 
 
+class TestRenderIndex(unittest.TestCase):
+    def _status(self):
+        from web.build import compute_status, collect_samples
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        log = make_log(now=now, hours=24, link_type='wifi')
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'watchdog.log'
+            p.write_text(log)
+            samples = collect_samples(p, window=timedelta(days=7), now=now)
+            return compute_status(samples, link_type='wifi', now=now)
+
+    def test_html_has_doctype_and_lang(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        self.assertTrue(html.startswith('<!doctype html>') or
+                        html.startswith('<!DOCTYPE html>'))
+        self.assertIn('<html', html)
+        self.assertIn('lang=', html)
+
+    def test_html_contains_both_layouts(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        self.assertIn('class="layout-dense"', html)
+        self.assertIn('class="layout-tiles"', html)
+
+    def test_html_has_window_switcher(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        for label in ('1h', '6h', '24h', '7d'):
+            self.assertIn(f'data-window-btn="{label}"', html)
+
+    def test_html_has_view_toggle(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        self.assertIn('data-view-toggle', html)
+
+    def test_html_has_polling_js(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        self.assertIn("fetch('/status.json'", html)
+        self.assertIn('setInterval(', html)
+
+    def test_html_has_prefers_color_scheme_dark(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        self.assertIn('prefers-color-scheme: dark', html)
+
+    def test_html_has_mobile_media_query(self):
+        from web.build import render_index
+        html = render_index(self._status())
+        self.assertIn('max-width: 640px', html)
+
+    def test_html_escapes_user_strings(self):
+        from web.build import compute_status, collect_samples, render_index
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        log = make_log(now=now, hours=1, link_type='wifi',
+                       ssid='<script>alert(1)</script>')
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'watchdog.log'
+            p.write_text(log)
+            samples = collect_samples(p, window=timedelta(days=7), now=now)
+            status = compute_status(samples, link_type='wifi', now=now,
+                                    reveal_ssid=True)
+        html = render_index(status)
+        self.assertNotIn('<script>alert(1)</script>', html)
+        self.assertIn('&lt;script&gt;', html)
+
+
 if __name__ == '__main__':
     unittest.main()

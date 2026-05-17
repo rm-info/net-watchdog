@@ -11,6 +11,7 @@ Configuration (env vars):
     NETWATCH_REVEAL_SSID   "1" to include the real SSID (default: masked)
 """
 import argparse
+import html as _html
 import json
 import os
 import sys
@@ -258,6 +259,341 @@ def render_widget(status):
         '</div>'
         f'<style>{WIDGET_STYLE}</style>'
     )
+
+
+PAGE_CSS = """\
+:root {
+  color-scheme: light dark;
+  --bg: #fff; --fg: #111; --fg-2: #666; --fg-3: #999;
+  --tile-bg: #fff; --tile-border: #e0e0e0; --tile-hover: #fafafa;
+  --dot-up: #2a9d4a; --dot-warn: #d4a017; --dot-down: #d63b3b; --dot-unknown: #ccc;
+  --section-h: #666;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131313; --fg: #e8e8e8; --fg-2: #999; --fg-3: #777;
+    --tile-bg: #1a1a1a; --tile-border: #2a2a2a; --tile-hover: #1f1f1f;
+    --dot-up: #4ade80; --dot-warn: #facc15; --dot-down: #f87171; --dot-unknown: #555;
+    --section-h: #aaa;
+  }
+}
+body { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+       font-size: 12px; line-height: 1.55; background: var(--bg); color: var(--fg);
+       max-width: 960px; margin: 24px auto; padding: 0 16px; }
+h1 { font-size: 14px; font-weight: 600; margin: 0; display: inline; }
+.topbar { display: flex; justify-content: space-between; align-items: baseline;
+          flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
+          padding-bottom: 8px; border-bottom: 1px solid var(--tile-border); }
+.controls { display: flex; gap: 16px; font-size: 11px; color: var(--fg-2); }
+.controls .group { display: flex; gap: 4px; align-items: center; }
+.controls button { font-family: inherit; font-size: 11px;
+                   background: none; border: 0; cursor: pointer;
+                   color: var(--fg-2); padding: 2px 4px; }
+.controls button.active { color: var(--fg); font-weight: 600;
+                          text-decoration: underline; text-underline-offset: 3px; }
+.meta { color: var(--fg-3); font-size: 11px; }
+.stale .stale-badge { display: inline !important; color: var(--dot-warn); font-weight: 600; }
+.section-h { color: var(--section-h); margin: 16px 0 6px; font-size: 11px; font-weight: 600; }
+.dot { font-size: 13px; display: inline-block; width: 12px; }
+.dot.up   { color: var(--dot-up); }
+.dot.warn { color: var(--dot-warn); }
+.dot.down { color: var(--dot-down); }
+.dot.unknown { color: var(--dot-unknown); }
+
+/* Dense layout */
+.layout-dense .row { display: grid;
+                     grid-template-columns: 14px 110px 90px 1fr 220px;
+                     gap: 8px; align-items: center; padding: 1px 0; }
+.layout-dense .row .val { font-weight: 600; }
+.layout-dense .row .stats { color: var(--fg-2); font-size: 11px; }
+
+/* Tiles layout */
+.layout-tiles .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.layout-tiles .tile { border: 1px solid var(--tile-border); padding: 6px 8px;
+                       border-radius: 2px; background: var(--tile-bg); }
+.layout-tiles .tile .head { display: flex; gap: 4px; align-items: center; }
+.layout-tiles .tile .big { font-weight: 600; font-size: 13px; margin: 2px 0; }
+.layout-tiles .tile .stats { color: var(--fg-2); font-size: 10px; }
+.layout-tiles .tile.full { grid-column: 1 / -1; }
+
+.sparkline { display: block; height: 14px; color: var(--dot-up); width: 100%; }
+.layout-dense .sparkline { width: 200px; }
+
+html.view-dense .layout-tiles { display: none; }
+html.view-tiles .layout-dense { display: none; }
+
+@media (max-width: 640px) {
+  body { margin: 12px auto; }
+  .controls .view-toggle { display: none !important; }
+  .layout-dense { display: none !important; }
+  .layout-tiles { display: block !important; }
+  .layout-tiles .tiles { grid-template-columns: 1fr; }
+}
+
+footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--tile-border);
+         color: var(--fg-3); font-size: 10px; text-align: center; }
+footer a { color: inherit; }
+"""
+
+PAGE_JS = """\
+(function() {
+  const state = { window: '24h', lastData: null, fails: 0 };
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
+
+  function buildPath(values, w, h) {
+    const present = values.filter(v => v !== null);
+    if (present.length === 0) return '';
+    const vmin = Math.min.apply(null, present);
+    const vmax = Math.max.apply(null, present);
+    const span = (vmax - vmin) || 1;
+    const step = w / Math.max(values.length - 1, 1);
+    const pts = [];
+    values.forEach((v, i) => {
+      if (v === null) return;
+      const x = (i * step).toFixed(1);
+      const y = (h - 1 - ((v - vmin) / span) * (h - 2)).toFixed(1);
+      pts.push(x + ',' + y);
+    });
+    return pts.join(' ');
+  }
+
+  function updateSparkline(name, metric) {
+    $$('[data-spark="' + name + '"]').forEach(svg => {
+      const poly = $('polyline', svg);
+      if (!poly) return;
+      poly.setAttribute('points', buildPath(metric.values, 100, 14));
+    });
+  }
+
+  function updateCell(name, current, metric) {
+    $$('[data-current="' + name + '"]').forEach(el => {
+      const v = current[name];
+      el.textContent = (v === null || v === undefined) ? '—' : v;
+    });
+    $$('[data-stats="' + name + '"]').forEach(el => {
+      const s = metric.stats;
+      if (s.min === null) {
+        el.textContent = 'no data';
+      } else {
+        el.textContent = (s.min.toFixed(1) + '/' + s.avg.toFixed(1) +
+                          '/' + s.max.toFixed(1) + ' · ' +
+                          s.fail_pct.toFixed(1) + '% fails');
+      }
+    });
+  }
+
+  function render(data) {
+    const w = data.windows[state.window];
+    if (!w) return;
+    for (const [name, m] of Object.entries(w.metrics)) {
+      updateCell(name, data.current || {}, m);
+      updateSparkline(name, m);
+    }
+    $('[data-clock]').textContent = new Date(data.generated_at)
+      .toLocaleTimeString();
+    $('[data-samples]').textContent = (data.samples_seen || 0)
+      .toLocaleString();
+  }
+
+  async function tick() {
+    try {
+      const r = await fetch('/status.json', { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      state.lastData = await r.json();
+      state.fails = 0;
+      document.body.classList.remove('stale');
+      render(state.lastData);
+    } catch (e) {
+      state.fails += 1;
+      if (state.fails >= 3) document.body.classList.add('stale');
+    }
+  }
+
+  $$('[data-window-btn]').forEach(b => {
+    b.addEventListener('click', () => {
+      state.window = b.dataset.windowBtn;
+      $$('[data-window-btn]').forEach(x =>
+        x.classList.toggle('active', x === b));
+      if (state.lastData) render(state.lastData);
+    });
+  });
+
+  $('[data-view-toggle]').addEventListener('click', () => {
+    const tiles = document.documentElement.classList.toggle('view-tiles');
+    document.documentElement.classList.toggle('view-dense', !tiles);
+    try { localStorage.netwatchView = tiles ? 'tiles' : 'dense'; } catch (e) {}
+  });
+
+  try {
+    if (localStorage.netwatchView === 'tiles') {
+      document.documentElement.classList.remove('view-dense');
+      document.documentElement.classList.add('view-tiles');
+    }
+  } catch (e) {}
+
+  setInterval(tick, 30000);
+  tick();
+})();
+"""
+
+
+def _escape(s):
+    if s is None:
+        return ''
+    return _html.escape(str(s), quote=True)
+
+
+def _row_dense(label, sublabel, current_text, name, metric):
+    """Render one row of the dense layout."""
+    s = metric.get('stats', {})
+    if s.get('min') is None:
+        stats_text = 'no data'
+    else:
+        stats_text = (f"{s['min']:.1f}/{s['avg']:.1f}/{s['max']:.1f} · "
+                      f"{s['fail_pct']:.1f}% fails")
+    spark = _sparkline_svg(metric['values'], width=200, height=14)
+    spark = spark.replace('viewBox="0 0 100 12"', 'viewBox="0 0 200 14"')
+    return (
+        f'<div class="row">'
+        f'<span class="dot up">●</span>'
+        f'<span>{_escape(sublabel)}</span>'
+        f'<span class="val" data-current="{name}">{_escape(current_text)}</span>'
+        f'<span data-spark="{name}">{spark}</span>'
+        f'<span class="stats" data-stats="{name}">{_escape(stats_text)}</span>'
+        f'</div>'
+    )
+
+
+def _tile(label, current_text, name, metric):
+    """Render one tile of the tiles layout."""
+    s = metric.get('stats', {})
+    if s.get('min') is None:
+        stats_text = 'no data'
+    else:
+        stats_text = (f"{s['min']:.1f}/{s['avg']:.1f}/{s['max']:.1f} · "
+                      f"{s['fail_pct']:.1f}% fails")
+    spark = _sparkline_svg(metric['values'], width=200, height=14)
+    spark = spark.replace('viewBox="0 0 100 12"', 'viewBox="0 0 200 14"')
+    return (
+        f'<div class="tile">'
+        f'<div class="head"><span class="dot up">●</span> <span>{_escape(label)}</span></div>'
+        f'<div class="big" data-current="{name}">{_escape(current_text)}</div>'
+        f'<div data-spark="{name}">{spark}</div>'
+        f'<div class="stats" data-stats="{name}">{_escape(stats_text)}</div>'
+        f'</div>'
+    )
+
+
+def render_index(status):
+    """Render the full dashboard page (both layouts in the DOM)."""
+    cur = status.get('current') or {}
+    link = status.get('link_type', 'unknown')
+    samples = status.get('samples_seen', 0)
+    win = status.get('windows', {}).get('24h', {})
+    metrics = win.get('metrics', {})
+
+    rows_dense = []
+    tiles = []
+
+    if link == 'wifi' and 'sig' in metrics:
+        ssid_display = _escape(cur.get('ssid', ''))
+        rows_dense.append(
+            f'<div class="section-h">## link · wifi · {ssid_display}</div>')
+        tiles.append(
+            f'<div class="section-h">## link · wifi · {ssid_display}</div>'
+            f'<div class="tiles">')
+        rows_dense.append(_row_dense('LINK', 'signal',
+                                      f"{cur.get('sig_dbm', '—')} dBm",
+                                      'sig', metrics['sig']))
+        tiles.append(_tile('signal', f"{cur.get('sig_dbm', '—')} dBm",
+                            'sig', metrics['sig']))
+        tiles.append('</div>')
+
+    rows_dense.append('<div class="section-h">## ip</div>')
+    tiles.append('<div class="section-h">## ip</div><div class="tiles">')
+    for name, label, cur_field, unit in [
+        ('gw_ms',     'gw',      'gw_ms',      'ms'),
+        ('inet_ms',   '1.1.1.1', 'inet_ms',    'ms'),
+        ('dns_ms',    'dns',     'dns_ms',     'ms'),
+        ('ts_peer_ms','ts peer', 'ts_peer_ms', 'ms'),
+    ]:
+        v = cur.get(cur_field)
+        cur_text = f"{v} {unit}" if v is not None else '—'
+        if name in metrics:
+            rows_dense.append(_row_dense('IP', label, cur_text, name, metrics[name]))
+            tiles.append(_tile(label, cur_text, name, metrics[name]))
+    tiles.append('</div>')
+
+    rows_dense.append('<div class="section-h">## tailscale</div>')
+    tiles.append('<div class="section-h">## tailscale</div><div class="tiles">')
+    ts_text = cur.get('ts', '—')
+    ts_pct = win.get('ts_uptime_pct', 0)
+    rows_dense.append(
+        f'<div class="row">'
+        f'<span class="dot up">●</span>'
+        f'<span>daemon</span>'
+        f'<span class="val" data-current="ts">{_escape(ts_text)}</span>'
+        f'<span></span>'
+        f'<span class="stats">UP {ts_pct:.1f}%</span>'
+        f'</div>'
+    )
+    tiles.append(
+        f'<div class="tile full">'
+        f'<div class="head"><span class="dot up">●</span> '
+        f'<b>daemon {_escape(ts_text)}</b> '
+        f'<span class="stats">UP {ts_pct:.1f}% sur 24h</span>'
+        f'</div></div>'
+    )
+    tiles.append('</div>')
+
+    head_html = f"""<header class="topbar">
+  <div>
+    <h1># net-watchdog</h1>
+    <span class="stale-badge" style="display:none">· ⚠ stale</span>
+  </div>
+  <div class="controls">
+    <div class="group">
+      <span>fenêtre:</span>
+      <button data-window-btn="1h">1h</button>
+      <button data-window-btn="6h">6h</button>
+      <button data-window-btn="24h" class="active">24h</button>
+      <button data-window-btn="7d">7d</button>
+    </div>
+    <div class="group view-toggle">
+      <span>vue:</span>
+      <button data-view-toggle>dense / tuiles</button>
+    </div>
+    <div class="meta">
+      <span data-clock>—</span> · <span data-samples>{samples:,}</span> samples
+    </div>
+  </div>
+</header>
+"""
+
+    body_dense = '<div class="layout-dense">' + ''.join(rows_dense) + '</div>'
+    body_tiles = '<div class="layout-tiles">' + ''.join(tiles) + '</div>'
+
+    return f"""<!doctype html>
+<html lang="fr" class="view-dense">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>net-watchdog — {_escape(link)}</title>
+<style>{PAGE_CSS}</style>
+</head>
+<body>
+{head_html}
+{body_dense}
+{body_tiles}
+<footer>
+  net-watchdog · <a href="https://github.com/rm-info/net-watchdog">github</a>
+</footer>
+<script>{PAGE_JS}</script>
+</body>
+</html>
+"""
 
 
 def compute_status(samples, link_type, now=None, reveal_ssid=False):
