@@ -93,6 +93,30 @@ Les valeurs `TIMEOUT`, `FAIL`, `NA`, `NO_ROUTE`, `UNREACHABLE`, `DOWN`, `-` indi
 
 Le dashboard utilise une lecture incrémentale du log (tail-follow) et un cache des agrégations lourdes recalculées tous les 10s par défaut. Consommation typique sur Core M de 2015 : <1% CPU.
 
+## Composante web
+
+En complément du dashboard terminal, net-watchdog ship une composante web (`web/`) qui sert :
+
+- une **page dashboard live** à un sous-domaine au choix (tailnet-only dans le déploiement de référence), avec layouts dense + tuiles togglables et switcher de fenêtre 1h / 6h / 24h / 7d
+- un **widget HTML intégrable** (`widget.html`) consommable par n'importe quel portail
+- une **API JSON** (`status.json`) canonique, alimente le poll JS de la page et tout intégrateur externe (Home Assistant, dashboard maison, etc.)
+
+Cf. [`web/README.md`](web/README.md) pour l'install + intégration.
+
+```
+net-watchdog.sh               (watcher, écrit le log)
+       ↓
+~/.local/share/net-watchdog/logs/watchdog.log + *.gz
+       ↑                                   ↑
+net-watchdog-dash.py                  web/build.py    (systemd timer 30s)
+(TUI sur SSH)                              ↓
+                          /srv/static-apps/_netwatch/{index.html, widget.html, status.json}
+                                ↓
+                          Caddy → netwatch.<domain>  (tailnet-only)
+                                  ↓
+                          browser polls /status.json toutes 30s
+```
+
 ## Logs
 
 Le dossier `logs/` n'est pas tracké par git. Pense à le sauvegarder selon ta stratégie de backup (restic, borgbackup, etc.).
