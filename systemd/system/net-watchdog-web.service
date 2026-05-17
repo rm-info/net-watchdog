@@ -1,0 +1,17 @@
+[Unit]
+Description=net-watchdog web — generate dashboard + widget + status.json
+After=network.target
+
+[Service]
+Type=oneshot
+# Default path assumes the repo is installed at /opt/net-watchdog/ (root-owned).
+# Local installs at other paths should override via a drop-in: e.g. create
+# /etc/systemd/system/net-watchdog-web.service.d/local.conf with:
+#   [Service]
+#   ExecStart=
+#   ExecStart=/your/actual/path/web/build.py
+ExecStart=/opt/net-watchdog/web/build.py
+User=root
+Group=root
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,11 @@
+[Unit]
+Description=net-watchdog web — regenerate every 30s
+
+[Timer]
+OnBootSec=30s
+OnCalendar=*:*:0/30
+Persistent=false
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
