@@ -172,6 +172,94 @@ def _current(samples, link_type, reveal_ssid=False, now=None):
     return cur
 
 
+WIDGET_STYLE = """\
+.netwatch-widget { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+                   font-size: 11px; line-height: 1.5; padding: 6px 8px;
+                   border: 1px solid var(--tile-border, #ddd);
+                   background: var(--tile-bg, transparent);
+                   color: var(--fg, #111); border-radius: 2px; }
+.netwatch-widget .head { font-weight: 600; }
+.netwatch-widget .dot.up   { color: var(--dot-up, #2a9d4a); }
+.netwatch-widget .dot.warn { color: var(--dot-warn, #d4a017); }
+.netwatch-widget .dot.down { color: var(--dot-down, #d63b3b); }
+.netwatch-widget .dot.unknown { color: var(--fg-3, #999); }
+.netwatch-widget .desc { color: var(--fg-2, #666); font-size: 10px; margin: 2px 0 4px; }
+.netwatch-widget .sparkline { display: block; width: 100%; height: 12px;
+                              color: var(--dot-up, #2a9d4a); }
+"""
+
+
+def _aggregate_health(status):
+    """Roll up the 24h window's fail_pct across metrics → up/warn/down."""
+    w = status.get('windows', {}).get('24h', {})
+    metrics = w.get('metrics', {})
+    if not metrics:
+        return 'unknown'
+    worst = 0
+    for m in metrics.values():
+        fail = m.get('stats', {}).get('fail_pct', 0) or 0
+        if fail >= 10:
+            worst = max(worst, 2)
+        elif fail >= 1:
+            worst = max(worst, 1)
+    return ['up', 'warn', 'down'][worst]
+
+
+def _sparkline_svg(values, levels=None, width=100, height=12):
+    """Build an SVG polyline for a 1-D series. Missing values create gaps."""
+    if not values:
+        return '<svg viewBox="0 0 100 12" preserveAspectRatio="none"></svg>'
+    nums = [v for v in values if v is not None]
+    if not nums:
+        return ('<svg class="sparkline" viewBox="0 0 100 12" '
+                'preserveAspectRatio="none"></svg>')
+    vmin, vmax = min(nums), max(nums)
+    span = vmax - vmin or 1
+    points = []
+    step = width / max(len(values) - 1, 1)
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        x = i * step
+        y = height - 1 - ((v - vmin) / span) * (height - 2)
+        points.append(f"{x:.1f},{y:.1f}")
+    return ('<svg class="sparkline" viewBox="0 0 100 12" preserveAspectRatio="none">'
+            f'<polyline points="{" ".join(points)}" fill="none" '
+            'stroke="currentColor" stroke-width="1"/></svg>')
+
+
+def render_widget(status):
+    """Return self-contained HTML fragment for embedding in any host page."""
+    if status.get('samples_seen', 0) == 0 or status.get('current') is None:
+        return ('<div class="netwatch-widget">'
+                '<div class="head"><span class="dot unknown">●</span> <b>réseau</b></div>'
+                '<div class="desc">no data — is the watcher running?</div>'
+                f'</div><style>{WIDGET_STYLE}</style>')
+    cur = status['current']
+    health = _aggregate_health(status)
+    link = status['link_type']
+    if link == 'wifi':
+        desc = (f"wifi {cur.get('sig_dbm', '?')} dBm · "
+                f"gw {cur.get('gw_ms', '?')} ms · "
+                f"{status['windows']['24h']['metrics']['gw_ms']['stats']['fail_pct']:.1f}% fails 24h")
+    elif link == 'eth':
+        desc = (f"eth {cur.get('speed_mbps', '?')} Mbps · "
+                f"gw {cur.get('gw_ms', '?')} ms · "
+                f"{status['windows']['24h']['metrics']['gw_ms']['stats']['fail_pct']:.1f}% fails 24h")
+    else:
+        desc = 'no link detected'
+    spark_values = status['windows']['24h']['metrics']['gw_ms']['values']
+    svg = _sparkline_svg(spark_values)
+    return (
+        '<div class="netwatch-widget">'
+        f'<div class="head"><span class="dot {health}">●</span> <b>réseau</b></div>'
+        f'<div class="desc">{desc}</div>'
+        f'{svg}'
+        '</div>'
+        f'<style>{WIDGET_STYLE}</style>'
+    )
+
+
 def compute_status(samples, link_type, now=None, reveal_ssid=False):
     """Top-level: assemble the status dict matching the spec schema."""
     if now is None:

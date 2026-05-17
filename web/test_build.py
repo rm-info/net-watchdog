@@ -421,5 +421,51 @@ class TestNoData(unittest.TestCase):
         self.assertEqual(status['samples_seen'], 0)
 
 
+class TestRenderWidget(unittest.TestCase):
+    def _build(self):
+        from web.build import compute_status, collect_samples
+        now = datetime(2026, 5, 16, 14, 0, 0,
+                       tzinfo=timezone(timedelta(hours=2)))
+        log = make_log(now=now, hours=24, link_type='wifi')
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'watchdog.log'
+            p.write_text(log)
+            samples = collect_samples(p, window=timedelta(days=7), now=now)
+            return compute_status(samples, link_type='wifi', now=now)
+
+    def test_widget_contains_root_class(self):
+        from web.build import render_widget
+        html = render_widget(self._build())
+        self.assertIn('class="netwatch-widget"', html)
+
+    def test_widget_contains_status_dot(self):
+        from web.build import render_widget
+        html = render_widget(self._build())
+        self.assertIn('class="dot', html)  # dot up/warn/down
+
+    def test_widget_contains_sparkline_svg(self):
+        from web.build import render_widget
+        html = render_widget(self._build())
+        self.assertIn('<svg', html)
+        self.assertIn('<polyline', html)
+
+    def test_widget_inlines_styles(self):
+        from web.build import render_widget
+        html = render_widget(self._build())
+        self.assertIn('<style>', html)
+        self.assertIn('var(--tile-border', html)
+        self.assertIn('var(--fg', html)
+
+    def test_widget_no_data_renders_placeholder(self):
+        from web.build import render_widget
+        empty_status = {
+            'version': 1, 'generated_at': '2026-05-16T14:00:00+0200',
+            'samples_seen': 0, 'link_type': 'unknown', 'current': None,
+            'windows': {},
+        }
+        html = render_widget(empty_status)
+        self.assertIn('no data', html.lower())
+
+
 if __name__ == '__main__':
     unittest.main()
