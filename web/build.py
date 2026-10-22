@@ -45,6 +45,20 @@ WINDOWS = {
     '7d':  (timedelta(days=7),   168),
 }
 
+# Dashboard display: field -> (label, unit, hover text explaining the metric).
+METRIC_INFO = {
+    'sig':        ('signal wifi', 'dBm',
+                   "Puissance du signal wifi reçu. Plus proche de 0 = mieux."),
+    'gw_ms':      ('passerelle', 'ms',
+                   "Ping vers la box / le routeur (réseau local). Plus bas = mieux."),
+    'inet_ms':    ('internet', 'ms',
+                   "Ping vers 1.1.1.1 (Cloudflare). Plus bas = mieux."),
+    'dns_ms':     ('dns', 'ms',
+                   "Temps de résolution DNS de controlplane.tailscale.com. Plus bas = mieux."),
+    'ts_peer_ms': ('pair tailscale', 'ms',
+                   "Ping vers un pair à travers le tunnel Tailscale. Plus bas = mieux."),
+}
+
 
 def collect_samples(log_path, window, now=None):
     """Read all samples within `window` of `now` from the live log + rotated gz files."""
@@ -301,7 +315,7 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; display: inline; }
 
 /* Dense layout */
 .layout-dense .row { display: grid;
-                     grid-template-columns: 14px 110px 90px 1fr 220px;
+                     grid-template-columns: 14px 110px 90px 1fr 300px;
                      gap: 8px; align-items: center; padding: 1px 0; }
 .layout-dense .row .val { font-weight: 600; }
 .layout-dense .row .stats { color: var(--fg-2); font-size: 11px; }
@@ -315,8 +329,20 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; display: inline; }
 .layout-tiles .tile .stats { color: var(--fg-2); font-size: 10px; }
 .layout-tiles .tile.full { grid-column: 1 / -1; }
 
-.sparkline { display: block; height: 14px; color: var(--dot-up); width: 100%; }
-[data-spark] { min-width: 0; }
+.sparkline { display: block; height: 18px; color: var(--dot-up); width: 100%; }
+.spark { display: flex; gap: 4px; min-width: 0; }
+.spark .plot { position: relative; flex: 1; min-width: 0; cursor: crosshair; }
+.spark .cursor { position: absolute; top: 0; bottom: 0; width: 1px; display: none;
+                 background: var(--fg-3); pointer-events: none; }
+.spark .scale { display: flex; flex-direction: column; justify-content: space-between;
+                min-width: 4ch; font-size: 9px; line-height: 9px;
+                color: var(--fg-3); text-align: right; }
+.label[title] { cursor: help; text-decoration: underline dotted var(--fg-3);
+                text-underline-offset: 3px; }
+.legend { color: var(--fg-3); font-size: 11px; margin: -8px 0 8px; }
+.tip { position: fixed; z-index: 10; pointer-events: none; white-space: nowrap;
+       background: var(--tile-bg); border: 1px solid var(--tile-border);
+       padding: 2px 6px; font-size: 11px; }
 
 html.view-dense .layout-tiles { display: none; }
 html.view-tiles .layout-dense { display: none; }
@@ -358,15 +384,71 @@ PAGE_JS = """\
     return pts.join(' ');
   }
 
+  // Keep in sync with _fmt / _fmt_duration in Python.
+  function fmt(v) { return Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1); }
+  function fmtDuration(s) {
+    if (s < 60) return Math.round(s) + ' s';
+    if (s < 3600) return Math.round(s / 60) + ' min';
+    return Math.round(s / 3600) + ' h';
+  }
+
   function updateSparkline(name, metric) {
+    const present = metric.values.filter(v => v !== null);
     $$('[data-spark="' + name + '"]').forEach(wrap => {
       const svg = $('svg', wrap);
       const poly = $('polyline', wrap);
       if (!svg || !poly) return;
       const vb = svg.viewBox.baseVal;
       poly.setAttribute('points', buildPath(metric.values, vb.width, vb.height));
+      $('[data-max]', wrap).textContent = present.length ? fmt(Math.max.apply(null, present)) : '';
+      $('[data-min]', wrap).textContent = present.length ? fmt(Math.min.apply(null, present)) : '';
     });
   }
+
+  const tip = $('[data-tip]');
+
+  function timeLabel(d) {
+    const opts = { hour: '2-digit', minute: '2-digit' };
+    if (state.window === '1h') opts.second = '2-digit';
+    if (state.window === '7d') opts.weekday = 'short';
+    return d.toLocaleTimeString([], opts);
+  }
+
+  function hideTip(wrap) {
+    tip.hidden = true;
+    $('.cursor', wrap).style.display = 'none';
+  }
+
+  function showTip(wrap, ev) {
+    const data = state.lastData;
+    const w = data && data.windows[state.window];
+    const m = w && w.metrics[wrap.dataset.spark];
+    if (!m || !m.values.length || !w.window_seconds) return hideTip(wrap);
+    const r = $('.plot', wrap).getBoundingClientRect();
+    const n = m.values.length;
+    const frac = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1);
+    const i = Math.round(frac * (n - 1));
+    const cursor = $('.cursor', wrap);
+    cursor.style.left = (i / Math.max(n - 1, 1) * r.width) + 'px';
+    cursor.style.display = 'block';
+    // Bucket i covers [start + i*step, start + (i+1)*step), cf. bucketize().
+    const step = w.window_seconds * 1000 / n;
+    const start = new Date(data.generated_at).getTime() - w.window_seconds * 1000;
+    const v = m.values[i];
+    tip.textContent = timeLabel(new Date(start + i * step)) + ' – ' +
+      timeLabel(new Date(start + (i + 1) * step)) + ' · ' +
+      (v === null ? 'pas de données' : 'moy ' + fmt(v) + ' ' + wrap.dataset.unit);
+    tip.hidden = false;
+    tip.style.left = Math.max(4, Math.min(ev.clientX + 12,
+                                          innerWidth - tip.offsetWidth - 4)) + 'px';
+    const top = r.top - tip.offsetHeight - 4;
+    tip.style.top = (top < 4 ? r.bottom + 4 : top) + 'px';
+  }
+
+  $$('[data-spark]').forEach(wrap => {
+    wrap.addEventListener('pointermove', ev => showTip(wrap, ev));
+    wrap.addEventListener('pointerleave', () => hideTip(wrap));
+  });
 
   function updateCell(name, current, metric) {
     $$('[data-current="' + name + '"]').forEach(el => {
@@ -376,11 +458,11 @@ PAGE_JS = """\
     $$('[data-stats="' + name + '"]').forEach(el => {
       const s = metric.stats;
       if (s.min === null) {
-        el.textContent = 'no data';
+        el.textContent = 'pas de données';
       } else {
-        el.textContent = (s.min.toFixed(1) + '/' + s.avg.toFixed(1) +
-                          '/' + s.max.toFixed(1) + ' · ' +
-                          s.fail_pct.toFixed(1) + '% fails');
+        el.textContent = ('min ' + fmt(s.min) + ' · moy ' + fmt(s.avg) +
+                          ' · max ' + fmt(s.max) + ' ' + el.dataset.unit +
+                          ' · ' + s.fail_pct.toFixed(1) + ' % échecs');
       }
     });
   }
@@ -391,6 +473,9 @@ PAGE_JS = """\
     for (const [name, m] of Object.entries(w.metrics)) {
       updateCell(name, data.current || {}, m);
       updateSparkline(name, m);
+    }
+    if (w.window_seconds) {
+      $('[data-bucket]').textContent = fmtDuration(w.window_seconds / w.bucket_count);
     }
     $('[data-clock]').textContent = new Date(data.generated_at)
       .toLocaleTimeString();
@@ -446,41 +531,72 @@ def _escape(s):
     return _html.escape(str(s), quote=True)
 
 
-def _row_dense(label, sublabel, current_text, name, metric):
-    """Render one row of the dense layout."""
+def _fmt(v):
+    """Compact number: one decimal below 100, integer above."""
+    return f"{v:.0f}" if abs(v) >= 100 else f"{v:.1f}"
+
+
+def _fmt_duration(seconds):
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.0f} h"
+
+
+def _stats_text(metric, unit):
     s = metric.get('stats', {})
     if s.get('min') is None:
-        stats_text = 'no data'
-    else:
-        stats_text = (f"{s['min']:.1f}/{s['avg']:.1f}/{s['max']:.1f} · "
-                      f"{s['fail_pct']:.1f}% fails")
+        return 'pas de données'
+    return (f"min {_fmt(s['min'])} · moy {_fmt(s['avg'])} · max {_fmt(s['max'])} "
+            f"{unit} · {s['fail_pct']:.1f} % échecs")
+
+
+def _spark_block(name, metric, unit):
+    """Sparkline + its min/max scale; hover target for the JS tooltip."""
+    present = [v for v in metric['values'] if v is not None]
+    vmax = _fmt(max(present)) if present else ''
+    vmin = _fmt(min(present)) if present else ''
     spark = _sparkline_svg(metric['values'], width=200, height=14)
     return (
-        f'<div class="row">'
-        f'<span class="dot up">●</span>'
-        f'<span>{_escape(sublabel)}</span>'
-        f'<span class="val" data-current="{name}">{_escape(current_text)}</span>'
-        f'<span data-spark="{name}">{spark}</span>'
-        f'<span class="stats" data-stats="{name}">{_escape(stats_text)}</span>'
+        f'<div class="spark" data-spark="{name}" data-unit="{unit}">'
+        f'<span class="plot">{spark}<i class="cursor"></i></span>'
+        f'<span class="scale"><span data-max>{vmax}</span>'
+        f'<span data-min>{vmin}</span></span>'
         f'</div>'
     )
 
 
-def _tile(label, current_text, name, metric):
+def _label(name):
+    label, _, help_text = METRIC_INFO[name]
+    return f'<span class="label" title="{_escape(help_text)}">{_escape(label)}</span>'
+
+
+def _row_dense(name, current_text, metric):
+    """Render one row of the dense layout."""
+    unit = METRIC_INFO[name][1]
+    return (
+        f'<div class="row">'
+        f'<span class="dot up">●</span>'
+        f'{_label(name)}'
+        f'<span class="val" data-current="{name}">{_escape(current_text)}</span>'
+        f'{_spark_block(name, metric, unit)}'
+        f'<span class="stats" data-stats="{name}" data-unit="{unit}">'
+        f'{_escape(_stats_text(metric, unit))}</span>'
+        f'</div>'
+    )
+
+
+def _tile(name, current_text, metric):
     """Render one tile of the tiles layout."""
-    s = metric.get('stats', {})
-    if s.get('min') is None:
-        stats_text = 'no data'
-    else:
-        stats_text = (f"{s['min']:.1f}/{s['avg']:.1f}/{s['max']:.1f} · "
-                      f"{s['fail_pct']:.1f}% fails")
-    spark = _sparkline_svg(metric['values'], width=200, height=14)
+    unit = METRIC_INFO[name][1]
     return (
         f'<div class="tile">'
-        f'<div class="head"><span class="dot up">●</span> <span>{_escape(label)}</span></div>'
+        f'<div class="head"><span class="dot up">●</span> {_label(name)}</div>'
         f'<div class="big" data-current="{name}">{_escape(current_text)}</div>'
-        f'<div data-spark="{name}">{spark}</div>'
-        f'<div class="stats" data-stats="{name}">{_escape(stats_text)}</div>'
+        f'{_spark_block(name, metric, unit)}'
+        f'<div class="stats" data-stats="{name}" data-unit="{unit}">'
+        f'{_escape(_stats_text(metric, unit))}</div>'
         f'</div>'
     )
 
@@ -503,26 +619,19 @@ def render_index(status):
         tiles.append(
             f'<div class="section-h">## link · wifi · {ssid_display}</div>'
             f'<div class="tiles">')
-        rows_dense.append(_row_dense('LINK', 'signal',
-                                      f"{cur.get('sig_dbm', '—')} dBm",
-                                      'sig', metrics['sig']))
-        tiles.append(_tile('signal', f"{cur.get('sig_dbm', '—')} dBm",
-                            'sig', metrics['sig']))
+        sig_text = f"{cur.get('sig_dbm', '—')} dBm"
+        rows_dense.append(_row_dense('sig', sig_text, metrics['sig']))
+        tiles.append(_tile('sig', sig_text, metrics['sig']))
         tiles.append('</div>')
 
     rows_dense.append('<div class="section-h">## ip</div>')
     tiles.append('<div class="section-h">## ip</div><div class="tiles">')
-    for name, label, cur_field, unit in [
-        ('gw_ms',     'gw',      'gw_ms',      'ms'),
-        ('inet_ms',   '1.1.1.1', 'inet_ms',    'ms'),
-        ('dns_ms',    'dns',     'dns_ms',     'ms'),
-        ('ts_peer_ms','ts peer', 'ts_peer_ms', 'ms'),
-    ]:
-        v = cur.get(cur_field)
-        cur_text = f"{v} {unit}" if v is not None else '—'
+    for name in ['gw_ms', 'inet_ms', 'dns_ms', 'ts_peer_ms']:
+        v = cur.get(name)
+        cur_text = f"{v} {METRIC_INFO[name][1]}" if v is not None else '—'
         if name in metrics:
-            rows_dense.append(_row_dense('IP', label, cur_text, name, metrics[name]))
-            tiles.append(_tile(label, cur_text, name, metrics[name]))
+            rows_dense.append(_row_dense(name, cur_text, metrics[name]))
+            tiles.append(_tile(name, cur_text, metrics[name]))
     tiles.append('</div>')
 
     rows_dense.append('<div class="section-h">## tailscale</div>')
@@ -571,6 +680,14 @@ def render_index(status):
 </header>
 """
 
+    bucket_s = win.get('window_seconds', 86400) / max(win.get('bucket_count', 1), 1)
+    legend_html = (
+        '<p class="legend">Courbes : moyenne par tranche de '
+        f'<span data-bucket>{_fmt_duration(bucket_s)}</span> sur la fenêtre choisie. '
+        'Chaque courbe a sa propre échelle (max en haut, min en bas, à droite). '
+        'Survole une courbe pour le détail, un nom pour savoir ce qui est mesuré.</p>'
+    )
+
     body_dense = '<div class="layout-dense">' + ''.join(rows_dense) + '</div>'
     body_tiles = '<div class="layout-tiles">' + ''.join(tiles) + '</div>'
 
@@ -584,8 +701,10 @@ def render_index(status):
 </head>
 <body>
 {head_html}
+{legend_html}
 {body_dense}
 {body_tiles}
+<div class="tip" data-tip hidden></div>
 <footer>
   net-watchdog · <a href="https://github.com/rm-info/net-watchdog">github</a>
 </footer>
@@ -610,6 +729,7 @@ def compute_status(samples, link_type, now=None, reveal_ssid=False):
                    for f in metric_fields}
         w = {
             'samples_count': len(in_win),
+            'window_seconds': int(window.total_seconds()),
             'bucket_count': n_buckets,
             'ts_uptime_pct': _uptime_pct(in_win, 'ts', 'UP', now, window),
             'metrics': metrics,

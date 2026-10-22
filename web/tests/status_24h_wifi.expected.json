@@ -19,6 +19,7 @@
   "windows": {
     "1h": {
       "samples_count": 721,
+      "window_seconds": 3600,
       "bucket_count": 120,
       "ts_uptime_pct": 100.0,
       "metrics": {
@@ -1287,6 +1288,7 @@
     },
     "6h": {
       "samples_count": 4321,
+      "window_seconds": 21600,
       "bucket_count": 120,
       "ts_uptime_pct": 100.0,
       "metrics": {
@@ -2555,6 +2557,7 @@
     },
     "24h": {
       "samples_count": 17281,
+      "window_seconds": 86400,
       "bucket_count": 120,
       "ts_uptime_pct": 100.0,
       "metrics": {
@@ -3829,6 +3832,7 @@
     },
     "7d": {
       "samples_count": 17281,
+      "window_seconds": 604800,
       "bucket_count": 168,
       "ts_uptime_pct": 100.0,
       "metrics": {
