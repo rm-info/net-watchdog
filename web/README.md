@@ -88,6 +88,7 @@ Top level:
 
 Per window:
 - `samples_count`, `bucket_count` (int)
+- `window_seconds` (int): window duration; bucket `i` covers `[generated_at - window_seconds + i*step, +step)` with `step = window_seconds / bucket_count`
 - `ts_uptime_pct` (float, 0-100)
 - `roams` (wifi only): list of `[iso_time, prev_bssid_short, new_bssid_short]`
 - `metrics`: dict with one entry per metric (`gw_ms`, `inet_ms`, `dns_ms`, `ts_peer_ms`, optionally `sig` for wifi)
