@@ -208,23 +208,21 @@ def _aggregate_health(status):
 
 def _sparkline_svg(values, levels=None, width=100, height=12):
     """Build an SVG polyline for a 1-D series. Missing values create gaps."""
-    if not values:
-        return '<svg viewBox="0 0 100 12" preserveAspectRatio="none"></svg>'
-    nums = [v for v in values if v is not None]
-    if not nums:
-        return ('<svg class="sparkline" viewBox="0 0 100 12" '
-                'preserveAspectRatio="none"></svg>')
-    vmin, vmax = min(nums), max(nums)
-    span = vmax - vmin or 1
+    nums = [v for v in values or [] if v is not None]
     points = []
-    step = width / max(len(values) - 1, 1)
-    for i, v in enumerate(values):
-        if v is None:
-            continue
-        x = i * step
-        y = height - 1 - ((v - vmin) / span) * (height - 2)
-        points.append(f"{x:.1f},{y:.1f}")
-    return ('<svg class="sparkline" viewBox="0 0 100 12" preserveAspectRatio="none">'
+    if nums:
+        vmin, vmax = min(nums), max(nums)
+        span = vmax - vmin or 1
+        step = width / max(len(values) - 1, 1)
+        for i, v in enumerate(values):
+            if v is None:
+                continue
+            x = i * step
+            y = height - 1 - ((v - vmin) / span) * (height - 2)
+            points.append(f"{x:.1f},{y:.1f}")
+    # Always emit the polyline so the polling JS can fill it in later.
+    return (f'<svg class="sparkline" viewBox="0 0 {width} {height}" '
+            'preserveAspectRatio="none">'
             f'<polyline points="{" ".join(points)}" fill="none" '
             'stroke="currentColor" stroke-width="1"/></svg>')
 
@@ -360,10 +358,12 @@ PAGE_JS = """\
   }
 
   function updateSparkline(name, metric) {
-    $$('[data-spark="' + name + '"]').forEach(svg => {
-      const poly = $('polyline', svg);
-      if (!poly) return;
-      poly.setAttribute('points', buildPath(metric.values, 100, 14));
+    $$('[data-spark="' + name + '"]').forEach(wrap => {
+      const svg = $('svg', wrap);
+      const poly = $('polyline', wrap);
+      if (!svg || !poly) return;
+      const vb = svg.viewBox.baseVal;
+      poly.setAttribute('points', buildPath(metric.values, vb.width, vb.height));
     });
   }
 
@@ -454,7 +454,6 @@ def _row_dense(label, sublabel, current_text, name, metric):
         stats_text = (f"{s['min']:.1f}/{s['avg']:.1f}/{s['max']:.1f} · "
                       f"{s['fail_pct']:.1f}% fails")
     spark = _sparkline_svg(metric['values'], width=200, height=14)
-    spark = spark.replace('viewBox="0 0 100 12"', 'viewBox="0 0 200 14"')
     return (
         f'<div class="row">'
         f'<span class="dot up">●</span>'
@@ -475,7 +474,6 @@ def _tile(label, current_text, name, metric):
         stats_text = (f"{s['min']:.1f}/{s['avg']:.1f}/{s['max']:.1f} · "
                       f"{s['fail_pct']:.1f}% fails")
     spark = _sparkline_svg(metric['values'], width=200, height=14)
-    spark = spark.replace('viewBox="0 0 100 12"', 'viewBox="0 0 200 14"')
     return (
         f'<div class="tile">'
         f'<div class="head"><span class="dot up">●</span> <span>{_escape(label)}</span></div>'
