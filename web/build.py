@@ -224,7 +224,8 @@ def _sparkline_svg(values, levels=None, width=100, height=12):
     return (f'<svg class="sparkline" viewBox="0 0 {width} {height}" '
             'preserveAspectRatio="none">'
             f'<polyline points="{" ".join(points)}" fill="none" '
-            'stroke="currentColor" stroke-width="1"/></svg>')
+            'stroke="currentColor" stroke-width="1" '
+            'vector-effect="non-scaling-stroke"/></svg>')
 
 
 def render_widget(status):
@@ -315,7 +316,7 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; display: inline; }
 .layout-tiles .tile.full { grid-column: 1 / -1; }
 
 .sparkline { display: block; height: 14px; color: var(--dot-up); width: 100%; }
-.layout-dense .sparkline { width: 200px; }
+[data-spark] { min-width: 0; }
 
 html.view-dense .layout-tiles { display: none; }
 html.view-tiles .layout-dense { display: none; }
